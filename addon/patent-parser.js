@@ -46,7 +46,7 @@ var PatentMetadata = (() => {
     return { value: names.join("；"), quote: names.map(s => "(" + code + ")" + label + " " + s).join(" · "), ambiguous };
   }
 
-  function parsePages(pages, options = {}) {
+  function parsePages(pages, options = {}, firstPageNumber = 1) {
     const page = (pages?.[0] || "").split("\f")[0];
     // Some text layers put two labelled fields on the same physical line.
     const lines = page.normalize("NFKC").replace(/[ \t]+(?=\(\d{2}\)\s*\p{Script=Han})/gu, "\n")
@@ -75,7 +75,7 @@ var PatentMetadata = (() => {
     const title = name.values.join(" ").replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})/gu, "").trim();
     if (!title || title.length > 250 || !/\p{Script=Han}/u.test(title)) return null;
     const fields = {}, evidence = {}, warnings = [];
-    const where = options.source === "cache" ? "索引首段" : "第 1 页";
+    const where = options.source === "cache" ? "索引首段" : `第 ${firstPageNumber} 页`;
     function put(key, value, quote) {
       if (!value || (Array.isArray(value) && !value.length)) return;
       fields[key] = value;

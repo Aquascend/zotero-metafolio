@@ -120,6 +120,23 @@ test("APS uses the article-number masthead and labeled DOI", () => {
   assert.equal(parsePages([page.replace("10.1103/", "10.1234/")]), null);
 });
 
+test("older Springer covers identify the article from its own imprint and complete byline", () => {
+  const page = ["J Lake Sci (2024) 12:20–28 DOI 10.1007/s00001-023-0012-3",
+    "ORIGINAL PAPER", "Measuring seasonal changes", "in urban lakes",
+    "Mira West • Robin Van den Berg •", "Lena East",
+    "Received: 8 April 2022 / Accepted: 6 May 2023", "© Springer Nature 2023",
+    "Abstract We followed three lakes.", "References", "DOI: 10.1007/s99999-024-0021-1"].join("\n");
+  for (const text of [page, page.replace(" DOI ", "\nDOI: ")]) {
+    const { fields } = parsePages([text]);
+    assert.deepEqual(fields, { title: "Measuring seasonal changes in urban lakes",
+      authors: ["Mira West", "Robin Van den Berg", "Lena East"], journalAbbreviation: "J Lake Sci",
+      volume: "12", pages: "20–28", date: "2024", DOI: "10.1007/s00001-023-0012-3" });
+  }
+  for (const changed of [page.replace("Springer Nature", "Example Press"), page.replace("ORIGINAL PAPER", "Erratum"),
+    page.replace("Robin Van den Berg", "Lake Research Committee"), page.replace("Abstract", "References"),
+    "Supplementary Information\n" + page, "References\n" + page]) assert.equal(parsePages([changed]), null);
+});
+
 test("a recognizable citation in a supplement, thesis, preprint or reference list is insufficient", () => {
   for (const heading of ["Supplemental Document", "Doctoral Thesis", "Preprint", "References",
     "Supporting information", "Journal Pre-proof"]) {

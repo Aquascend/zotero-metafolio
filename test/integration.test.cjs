@@ -103,6 +103,16 @@ test("confirmation files a patent in the original collection with inventor roles
     assert.equal(attachment.parentID, item.id);
 });
 
+test("patent recognition advances past one blank PDF leaf and keeps the physical page number", () => {
+    const { ctx } = setup();
+    const result = ctx.recognize(["\n", cover], { source: "pdf" });
+    assert.equal(result.itemType, "patent");
+    assert.match(result.evidence.title, /^第 2 页/);
+    for (const [pages, source] of [[["References", cover], "pdf"], [["", cover], "cache"]]) {
+        assert.equal(ctx.recognize(pages, { source }).itemType, null);
+    }
+});
+
 test("an existing parent or an unrecognized document can only be previewed", async () => {
     for (const options of [{ parentID: 42 }, { pages: ["示例期刊\n论文参考文献\nCN200000001U"] }]) {
         const { review, saved } = setup(options);
@@ -128,6 +138,9 @@ test("initials preserve a multipart family name in the review and creator data",
     assert.equal(creator.firstName, "A.B.");
     assert.equal(creator.lastName, "Van der Meer");
     assert.equal(creator.creatorType, "author");
+    const [articleAuthor] = ctx.asCreators("journalArticle", { authors: ["Robin Van den Berg"] });
+    assert.equal(articleAuthor.firstName, "Robin");
+    assert.equal(articleAuthor.lastName, "Van den Berg");
 });
 
 test("saving a thesis preserves each reviewed identifier in its supported field or Extra", async () => {

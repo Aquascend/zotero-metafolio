@@ -8,7 +8,7 @@ let active = false;
 
 const itemFields = {
     journalArticle: {
-        title: "文章题名", authors: "作者", publicationTitle: "期刊名称", date: "日期",
+        title: "文章题名", authors: "作者", publicationTitle: "期刊名称", journalAbbreviation: "期刊缩写", date: "日期",
         volume: "卷", issue: "期", pages: "页码或文章号", DOI: "DOI", language: "语言"
     },
     thesis: {
@@ -31,16 +31,16 @@ function canCreate(item) {
 }
 
 function recognize(pages, options = {}) {
-    const patent = PatentMetadata.parsePages(pages, options);
+    // An image-only or blank first leaf can precede the printed journal or patent cover.
+    // Index fragments don't guarantee physical page boundaries.
+    const offset = options.source === "pdf" && pages.length > 1 && !pages[0].trim() ? 1 : 0;
+    const front = offset ? pages.slice(offset) : pages;
+    const patent = PatentMetadata.parsePages(front, options, offset + 1);
     if (patent) return { ...patent, itemType: "patent" };
     const thesis = ThesisMetadata.parsePages(pages, options);
     if (thesis.fields.title) return { ...thesis, itemType: "thesis" };
-    // Some publisher PDFs start with an image-only leaf. A cache fragment has
-    // no reliable page boundary, so advance only on an actual PDF.
-    const offset = options.source === "pdf" && pages.length > 1 && !pages[0].trim() ? 1 : 0;
-    const articlePages = offset ? pages.slice(offset) : pages;
-    const article = ArticleMetadata.parsePages(articlePages, options, offset + 1);
-    const imprint = ArticleImprint.parse(articlePages, options.metadata, offset + 1);
+    const article = ArticleMetadata.parsePages(front, options, offset + 1);
+    const imprint = ArticleImprint.parse(front, options.metadata, offset + 1);
     const result = ArticleImprint.combine(article, imprint);
     if (result) {
         if (!result.fields.authors?.length && !result.warnings.some(s => s.includes("作者"))) {
@@ -100,6 +100,8 @@ function asCreators(type, fields) {
         if (fields.authorMode === "single" || !/[\s,]/u.test(name)) {
             return { creatorType, name };
         }
+        const family = name.match(/^([^,]+?)\s+((?:van (?:den|der|de)|de (?:la|los|las))\s+\p{Lu}[\p{L}\p{M}'’‐‑-]*)$/iu);
+        if (family) return { creatorType, firstName: family[1], lastName: family[2] };
         const initials = name.match(/^((?:\p{Lu}\.\s*)+)\s+([^,]+)$/u);
         if (initials) {
             return { creatorType, firstName: initials[1].trim(), lastName: initials[2] };

@@ -156,6 +156,34 @@ var ArticleMetadata = (() => {
     return true;
   }
 
+  function springer(lines, result) {
+    // On older Springer title pages the DOI may wrap below the issue imprint.
+    const imprint = /^([\p{L}][\p{L}\p{M}. &()-]{1,90}) \(((?:19|20)\d{2})\) (\d{1,4}):(\d+[-–]\d+) DOI:?\s+(10\.1007\/s[\w.-]+)$/iu;
+    const header = imprint.exec(lines[0]) || imprint.exec(lines.slice(0, 2).join(" "));
+    if (!header) return false;
+    const section = header[0] === lines[0] ? 1 : 2;
+    if (!/^(?:laboratory investigation|original (?:article|paper|research)|research article|review article)$/i.test(lines[section])) return false;
+    const history = lines.findIndex((s, i) => i > section + 2 && i < section + 18 && /^Received:\s*\d/i.test(s));
+    if (history < 0) return false;
+    const abstract = lines.findIndex((s, i) => i > history && i <= history + 7 && /^Abstract\b/i.test(s));
+    const dates = lines.slice(history, abstract).join(" ");
+    if (abstract < 0 || !/\bAccepted:\s*\d/i.test(dates) || !/\bSpringer\b/i.test(dates)) return false;
+    const by = lines.findIndex((s, i) => i > section + 1 && i < history && /[•·]/u.test(s));
+    if (by < 0 || /^[•·]/u.test(lines[by])) return false;
+    const title = lines.slice(section + 1, by).join(" ");
+    const credit = lines.slice(by, history).join(" ");
+    const names = credit.split(/[•·]/u).map(s => s.trim());
+    if (!validTitle(title) || names.some(name => bylineNames(name)?.[0] !== name)) return false;
+    headerFields(result, { title, names, credit });
+    const abbreviated = /(?:^|\s)J\.?(?:\s|$)|\b[A-Za-z]{1,8}\.(?:\s|$)/.test(header[1]);
+    result.put(abbreviated ? "journalAbbreviation" : "publicationTitle", header[1], header[0]);
+    result.put("date", header[2], header[0]);
+    result.put("volume", header[3], header[0]);
+    result.put("pages", header[4], header[0]);
+    result.put("DOI", header[5], header[0]);
+    return true;
+  }
+
   function physicalReview(lines, result) {
     const imprint = lines[0].match(/^(PHYSICAL REVIEW(?: [A-Z]+){0,4}) (\d+), (\d{6}) \(((?:19|20)\d{2})\)$/);
     if (!imprint) return false;
@@ -354,7 +382,7 @@ var ArticleMetadata = (() => {
     }};
     if (!chinese(lines, result) && !iop(pages, lines, result) && !scienceDirect(lines, result) &&
         !scienceDirectPrint(lines, result) && !wiley(lines, result) && !physicalReview(lines, result) &&
-        !zeitschrift(lines, result) && !legacyMedicalPhysics(lines, result)) return null;
+        !springer(lines, result) && !zeitschrift(lines, result) && !legacyMedicalPhysics(lines, result)) return null;
     return { fields, evidence, warnings };
   }
   return { parsePages };
