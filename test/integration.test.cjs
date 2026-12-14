@@ -13,24 +13,49 @@ const cover = [
     "(57)摘要 示例文字。"
 ].join("\n");
 
-function setup({ parentID = null, pages = [cover], metadata = {} } = {}) {
+function setup({ parentID = null, parent = null, editable = true, pages = [cover], metadata = {} } = {}) {
     const saved = [];
+    const effectiveParentID = parent ? parent.id : parentID;
     const attachment = {
-        id: 1, libraryID: 3, parentID, attachmentFilename: "sample.pdf",
+        id: 1, libraryID: 3, parentID: effectiveParentID, attachmentFilename: "sample.pdf",
         isPDFAttachment: () => true, isTopLevelItem() { return !this.parentID; },
-        isEditable: () => true, getCollections: () => [18], getFilePathAsync: async () => "sample.pdf",
+        isEditable: () => editable, getCollections: () => [18], getFilePathAsync: async () => "sample.pdf",
+        getField: key => key === "title" ? "sample.pdf" : "",
         async save() {}
     };
     class Item {
-        constructor(type) { this.itemType = type; this.id = 2; this.fields = {}; }
+        constructor(type) { this.itemType = type; this.id = 2; this.fields = {}; this.creators = []; this.collections = []; }
         setField(key, value) { this.fields[key] = value; }
+        getField(key) { return this.fields[key] || ""; }
         setCreators(rows) { this.creators = rows; }
+        getCreatorsJSON() { return this.creators; }
         setCollections(ids) { this.collections = ids; }
+        setType(id) { this.itemType = id; this.itemTypeID = id; }
+        isPDFAttachment() { return false; }
+        isRegularItem() { return true; }
+        isEditable() { return editable; }
+        getAttachments() { return [attachment.id]; }
         async save() { saved.push(this); }
     }
+    let parentObj = null;
+    if (parent) {
+        parentObj = new Item(parent.itemType || "journalArticle");
+        parentObj.id = parent.id || 42;
+        parentObj.fields = { ...(parent.fields || {}) };
+        parentObj.creators = [...(parent.creators || [])];
+        parentObj.collections = [...(parent.collections || [18])];
+    }
+    const byID = new Map([[attachment.id, attachment]]);
+    if (parentObj) byID.set(parentObj.id, parentObj);
     const ctx = vm.createContext({
         Zotero: {
-            Item, Items: { getAsync: async () => attachment }, DB: { executeTransaction: fn => fn() },
+            Item,
+            ItemTypes: { getID: name => name },
+            Items: {
+                get: id => byID.get(id) || null,
+                getAsync: async id => byID.get(id) || null
+            },
+            DB: { executeTransaction: fn => fn() },
             PDFWorker: { getRecognizerData: async () => ({ metadata, pages: pages.map(page => {
                 const lines = page.split("\n").map(text => {
                     const word = Array(14).fill(0);
@@ -46,12 +71,12 @@ function setup({ parentID = null, pages = [cover], metadata = {} } = {}) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, "../addon", file), "utf8"), ctx);
     }
     vm.runInContext("active = true", ctx);
-    function review(onOpen) {
+    function review(onOpen, targetItems = [attachment]) {
         const win = { openDialog(_url, _name, _flags, state) { onOpen(state); },
             ZoteroPane: { async selectItem() {} } };
-        return ctx.reviewAttachments(win, [attachment]);
+        return ctx.reviewAttachments(win, targetItems);
     }
-    return { ctx, review, attachment, saved };
+    return { ctx, review, attachment, parentObj, saved };
 }
 
 function accept(state) {
@@ -113,15 +138,197 @@ test("patent recognition advances past one blank PDF leaf and keeps the physical
     }
 });
 
-test("an existing parent or an unrecognized document can only be previewed", async () => {
-    for (const options of [{ parentID: 42 }, { pages: ["示例期刊\n论文参考文献\nCN200000001U"] }]) {
+test("a read-only library or orphan parent can only be previewed", async () => {
+    for (const options of [{ parentID: 42 }, { editable: false }, { parent: { id: 42, itemType: "journalArticle" }, editable: false }]) {
         const { review, saved } = setup(options);
         await review(state => {
             assert.equal(state.editable, false);
+            assert.equal(state.mode, "preview");
             accept(state);
         });
         assert.equal(saved.length, 0);
     }
+});
+
+test("an unrecognized editable PDF still allows choosing item type and saving manually", async () => {
+    const { review, saved, attachment } = setup({ pages: ["示例期刊\n论文参考文献\nCN200000001U"] });
+    await review(state => {
+        assert.equal(state.editable, true);
+        assert.equal(state.mode, "create");
+        assert.equal(state.result.itemType, null);
+        assert.ok(state.itemTypes.thesis);
+        state.itemType = "thesis";
+        state.fields = {
+            title: "手工补录测试论文",
+            university: "中国科学技术大学",
+            thesisType: "博士学位论文",
+            date: "2025-10-26",
+            creators: [{ creatorType: "author", name: "刘子豪" }]
+        };
+        state.action = "save";
+    });
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].itemType, "thesis");
+    assert.equal(saved[0].fields.date, "2025-10-26");
+    assert.equal(attachment.parentID, saved[0].id);
+});
+
+test("an existing incomplete parent item can be updated in-place from either the PDF or parent item", async () => {
+    const thesisCover = [
+        "中国科学技术大学",
+        "博士学位论文",
+        "基于 GPU 并行计算的快速蒙特卡罗",
+        "剂量计算方法研究",
+        "作者姓名： 刘子豪",
+    ].join("\n");
+    const parentSeed = {
+        id: 42,
+        itemType: "journalArticle",
+        fields: { title: "基于GPU并行计算的快速蒙特卡罗剂量计算方法研究", language: "zh", libraryCatalog: "Zotero" },
+        creators: [],
+        collections: [18]
+    };
+    for (const useParentTarget of [false, true]) {
+        const { review, saved, parentObj } = setup({ pages: [thesisCover], parent: parentSeed });
+        await review(state => {
+            assert.equal(state.editable, true);
+            assert.equal(state.mode, "update");
+            assert.equal(state.itemType, "thesis");
+            assert.equal(state.existing.fields.libraryCatalog, undefined);
+            state.fields = {
+                ...state.result.fields,
+                date: "2025-10-26",
+                creators: state.creators
+            };
+            state.action = "save";
+        }, useParentTarget ? [parentObj] : undefined);
+        assert.equal(saved.length, 1);
+        assert.equal(saved[0].id, 42);
+        assert.equal(saved[0].itemType, "thesis");
+        assert.equal(saved[0].fields.university, "中国科学技术大学");
+        assert.equal(saved[0].fields.thesisType, "博士学位论文");
+        assert.equal(saved[0].fields.date, "2025-10-26");
+        assert.equal(saved[0].fields.language, "zh-CN");
+        assert.equal(saved[0].fields.libraryCatalog, "");
+        assert.equal(JSON.stringify(saved[0].creators), JSON.stringify([{ creatorType: "author", name: "刘子豪" }]));
+        assert.equal(JSON.stringify(saved[0].collections), JSON.stringify([18]));
+    }
+});
+
+test("review.js supports editing missing dates, switching item types, and updating existing items", () => {
+    class MockClassList {
+        constructor() { this.set = new Set(); }
+        toggle(name, force) {
+            if (force === undefined) this.set.has(name) ? this.set.delete(name) : this.set.add(name);
+            else if (force) this.set.add(name);
+            else this.set.delete(name);
+        }
+        contains(name) { return this.set.has(name); }
+    }
+    class MockElement {
+        constructor(tag) {
+            this.tagName = tag;
+            this.children = [];
+            this.listeners = new Map();
+            this.classList = new MockClassList();
+            this.attributes = {};
+            this._value = "";
+            this.hidden = false;
+            this.disabled = false;
+            this.readOnly = false;
+            this.required = false;
+            this.textContent = "";
+        }
+        set id(v) { this._id = v; byIdMap.set(v, this); }
+        get id() { return this._id; }
+        get value() { return this._value; }
+        set value(v) { this._value = String(v); }
+        get childElementCount() { return this.children.length; }
+        append(...nodes) { this.children.push(...nodes); }
+        replaceChildren(...nodes) { this.children = [...nodes]; }
+        setAttribute(k, v) { this.attributes[k] = v; }
+        addEventListener(type, fn) {
+            if (!this.listeners.has(type)) this.listeners.set(type, []);
+            this.listeners.get(type).push(fn);
+        }
+        dispatch(type, event = { preventDefault() {} }) {
+            for (const fn of this.listeners.get(type) || []) fn(event);
+        }
+        focus() {}
+    }
+    const byIdMap = new Map();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    for (const id of ["filename", "source", "save", "stop", "position", "skip", "warnings", "fields", "evidence", "evidence-section", "pages"]) {
+        const el = new MockElement(id === "fields" ? "form" : "div");
+        el.id = id;
+    }
+    let closed = false;
+    const reviewArg = {
+        filename: "test.pdf",
+        input: { source: "pdf", notice: "来源为原 PDF 的前 2 页。", pages: ["第一页", ""] },
+        result: {
+            itemType: null,
+            fields: {},
+            evidence: {},
+            warnings: ["未找到能够确认题名的学位论文题名页，请核对原文。"]
+        },
+        editable: true,
+        mode: "update",
+        existing: {
+            id: 42,
+            itemType: "journalArticle",
+            fields: { title: "已有题名", language: "zh" },
+            creators: []
+        },
+        itemTypes: {
+            journalArticle: { title: "文章题名", authors: "作者", publicationTitle: "期刊名称", date: "日期", language: "语言" },
+            thesis: { title: "论文题名", authors: "作者", university: "授予单位", thesisType: "学位类型", date: "日期", language: "语言" }
+        },
+        itemType: "journalArticle",
+        creators: [],
+        position: 1,
+        total: 1,
+        action: "stop"
+    };
+    const sandbox = vm.createContext({
+        window: {
+            arguments: [reviewArg],
+            addEventListener: (t, fn) => winListeners.set(t, fn),
+            close: () => { closed = true; }
+        },
+        document: {
+            getElementById: id => byIdMap.get(id) || null,
+            createElement: tag => new MockElement(tag),
+            addEventListener: (t, fn) => docListeners.set(t, fn)
+        }
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../addon/review.js"), "utf8"), sandbox);
+    winListeners.get("DOMContentLoaded")();
+
+    assert.equal(byIdMap.get("save").textContent, "更新条目");
+    assert.equal(byIdMap.get("date").classList.contains("missing"), true);
+    assert.equal(byIdMap.get("title").value, "已有题名");
+
+    // Switch type to thesis, enter missing date and author, then submit
+    byIdMap.get("itemType").value = "thesis";
+    byIdMap.get("itemType").dispatch("change");
+    byIdMap.get("date").value = "2025-10-26";
+    byIdMap.get("date").dispatch("input");
+    assert.equal(byIdMap.get("date").classList.contains("missing"), false);
+    byIdMap.get("university").value = "中国科学技术大学";
+    byIdMap.get("university").dispatch("input");
+    byIdMap.get("authors").value = "刘子豪";
+    byIdMap.get("authors").dispatch("input");
+    byIdMap.get("fields").dispatch("submit");
+
+    assert.equal(closed, true);
+    assert.equal(reviewArg.action, "save");
+    assert.equal(reviewArg.itemType, "thesis");
+    assert.equal(reviewArg.fields.title, "已有题名");
+    assert.equal(reviewArg.fields.date, "2025-10-26");
+    assert.equal(reviewArg.fields.university, "中国科学技术大学");
+    assert.equal(JSON.stringify(reviewArg.fields.creators), JSON.stringify([{ creatorType: "author", name: "刘子豪" }]));
 });
 
 test("a cancelled review and a concurrent reparent both avoid creating another item", async () => {
@@ -183,4 +390,125 @@ test("the PDF menu can file a reviewed journal article and preview a parented co
             assert.equal(attachment.parentID, saved[0].id);
         }
     }
+});
+
+test("startup registers MenuManager on Zotero 8-11 and falls back to #zotero-itemmenu on Zotero 7", async () => {
+    const addonDir = path.join(__dirname, "../addon");
+    const runLifecycle = async ({ hasMenuManager }) => {
+        const attachment = {
+            id: 1, libraryID: 3, parentID: null, attachmentFilename: "sample.pdf",
+            isPDFAttachment: () => true, isTopLevelItem: () => true, isEditable: () => true,
+            getCollections: () => [], getFilePathAsync: async () => "sample.pdf",
+            getField: () => "sample.pdf", async save() {}
+        };
+        const registered = [];
+        const unregistered = [];
+        let destructed = 0;
+        let opened = 0;
+        const popupListeners = new Map();
+        const itemListeners = new Map();
+        const menuitem = {
+            attrs: {}, hidden: false, disabled: false, removed: false,
+            setAttribute(k, v) { this.attrs[k] = v; },
+            addEventListener(t, fn) { itemListeners.set(t, fn); },
+            removeEventListener(t) { itemListeners.delete(t); },
+            remove() { this.removed = true; }
+        };
+        const popup = {
+            appended: [],
+            addEventListener(t, fn) { popupListeners.set(t, fn); },
+            removeEventListener(t) { popupListeners.delete(t); },
+            append(el) { this.appended.push(el); }
+        };
+        const win = {
+            closed: false,
+            ZoteroPane: { getSelectedItems: () => [attachment], async selectItem() {} },
+            document: {
+                getElementById: id => id === "zotero-itemmenu" ? popup : null,
+                createXULElement: () => menuitem
+            },
+            openDialog(_u, _n, _f, state) { opened++; state.action = "stop"; }
+        };
+        const ctx = vm.createContext({
+            APP_SHUTDOWN: 2,
+            Components: {
+                classes: {
+                    "@mozilla.org/addons/addon-manager-startup;1": {
+                        getService: () => ({ registerChrome: () => ({ destruct() { destructed++; } }) })
+                    }
+                },
+                interfaces: { amIAddonManagerStartup: {} }
+            },
+            Services: {
+                io: { newURI: u => u },
+                scriptloader: {
+                    loadSubScript(url, target) {
+                        const file = url.split("/").pop();
+                        vm.runInContext(fs.readFileSync(path.join(addonDir, file), "utf8"), ctx);
+                        void target;
+                    }
+                }
+            },
+            IOUtils: { exists: async () => true },
+            Zotero: {
+                initializationPromise: Promise.resolve(),
+                getMainWindows: () => [],
+                PDFWorker: {
+                    getRecognizerData: async () => ({
+                        metadata: {},
+                        pages: [cover].map(page => [600, 800, [[[[0, 0, 0, 0, page.split("\n").map(t => { const w = Array(14).fill(0); w[13] = t; return [[w]]; })]]]]])
+                    })
+                },
+                logError(e) { throw e; },
+                ...(hasMenuManager ? {
+                    MenuManager: {
+                        registerMenu(opts) { registered.push(opts); return opts.menuID; },
+                        unregisterMenu(id) { unregistered.push(id); }
+                    }
+                } : {})
+            }
+        });
+        vm.runInContext(fs.readFileSync(path.join(addonDir, "bootstrap.js"), "utf8"), ctx);
+        await ctx.startup({ id: "thesis-cover-metadata@local", resourceURI: { spec: "file:///addon/" } });
+        ctx.onMainWindowLoad({ window: win });
+        if (hasMenuManager) {
+            assert.equal(registered.length, 1);
+            assert.equal(registered[0].target, "main/library/item");
+            let visible = null;
+            let enabled = null;
+            const elemAttrs = {};
+            registered[0].menus[0].onShowing({}, {
+                items: [attachment],
+                menuElem: { setAttribute(k, v) { elemAttrs[k] = v; } },
+                setVisible(v) { visible = v; },
+                setEnabled(v) { enabled = v; }
+            });
+            assert.equal(visible, true);
+            assert.equal(enabled, true);
+            assert.equal(elemAttrs.label, "用书目拾页识别 PDF 题录…");
+            assert.equal(popup.appended.length, 0);
+        }
+        else {
+            assert.equal(popup.appended.length, 1);
+            popupListeners.get("popupshowing")({ target: {} });
+            assert.equal(menuitem.hidden, false);
+            win.ZoteroPane.getSelectedItems = () => [];
+            popupListeners.get("popupshowing")({ target: popup });
+            assert.equal(menuitem.hidden, true);
+            win.ZoteroPane.getSelectedItems = () => [attachment];
+            popupListeners.get("popupshowing")({ target: popup });
+            assert.equal(menuitem.hidden, false);
+            itemListeners.get("command")();
+            await new Promise(resolve => setTimeout(resolve, 10));
+            assert.equal(opened, 1);
+            ctx.onMainWindowUnload({ window: win });
+            assert.equal(menuitem.removed, true);
+            assert.equal(popupListeners.size, 0);
+        }
+        ctx.shutdown({}, 1);
+        assert.equal(destructed, 1);
+        if (hasMenuManager) assert.deepEqual(JSON.stringify(unregistered), JSON.stringify(["metafolio-review"]));
+    };
+    await runLifecycle({ hasMenuManager: true });
+    await runLifecycle({ hasMenuManager: false });
 });

@@ -185,3 +185,60 @@ test("ISBN comes from the thesis title page or the author's adjacent copyright p
     [imprint],
   ]) assert.equal(parsePages(pages).fields.ISBN, "");
 });
+
+test("中文封面带完成时间与大写汉字日期，英文页含 Author 与 Completion date 也能分别识别", () => {
+  const cnPage = [
+    "控阅",
+    "中国科学技术大学",
+    "博士学位论文",
+    "基于 GPU 并行计算的快速蒙特卡罗",
+    "剂量计算方法研究",
+    "作者姓名： 刘子豪",
+    "学科专业： 物理学",
+    "导 师： 杨益东 教授",
+    "完成时间： 二〇二五年十月二十六日",
+  ].join("\n");
+  const enPage = [
+    "University of Science and Technology of China",
+    "A dissertation for doctor’s degree",
+    "Research on a Fast Monte Carlo",
+    "Dose Calculation Method Based",
+    "on GPU Parallel Computing",
+    "Author: Liu Zihao",
+    "Speciality: Physics",
+    "Supervisor: Prof. Yidong Yang",
+    "Completion date: October 26, 2025",
+  ].join("\n");
+  const bilingual = parsePages([cnPage, "", enPage]);
+  assert.equal(bilingual.fields.title, "基于 GPU 并行计算的快速蒙特卡罗剂量计算方法研究");
+  assert.deepEqual(bilingual.fields.authors, ["刘子豪"]);
+  assert.equal(bilingual.fields.authorMode, "single");
+  assert.equal(bilingual.fields.university, "中国科学技术大学");
+  assert.equal(bilingual.fields.thesisType, "博士学位论文");
+  assert.equal(bilingual.fields.date, "2025-10-26");
+  assert.equal(bilingual.fields.language, "zh-CN");
+  assert.match(bilingual.evidence.date, /完成时间: 二〇二五年十月二十六日/);
+  assert.ok(!bilingual.warnings.some(s => s.includes("缺少可核实")));
+
+  const enOnly = parsePages([enPage]);
+  assert.equal(enOnly.fields.title, "Research on a Fast Monte Carlo Dose Calculation Method Based on GPU Parallel Computing");
+  assert.deepEqual(enOnly.fields.authors, ["Liu Zihao"]);
+  assert.equal(enOnly.fields.university, "University of Science and Technology of China");
+  assert.equal(enOnly.fields.thesisType, "Doctoral thesis");
+  assert.equal(enOnly.fields.date, "2025-10-26");
+  assert.equal(enOnly.fields.language, "en");
+
+  for (const [dateLine, expected] of [
+    ["完成时间：二零二五年五月", "2025-05"],
+    ["完成日期：二○二四年十二月三十一日", "2024-12-31"],
+    ["学位授予时间：二O二三年一月十日", "2023-01-10"],
+    ["答辩日期：二〇二五年六月廿六日", "2025-06-26"],
+    ["完成时间：二〇二五年三月卅一日", "2025-03-31"],
+    ["完成日期：2025.10.26", "2025-10-26"],
+    ["论文提交日期：\n论文答辩日期：二〇二五年六月", "2025-06"],
+    ["完成时间：二〇二五年二月三十日", ""],
+  ]) {
+    const res = parsePages([cnPage.replace("完成时间： 二〇二五年十月二十六日", dateLine)]);
+    assert.equal(res.fields.date, expected, dateLine);
+  }
+});

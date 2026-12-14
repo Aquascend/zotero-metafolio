@@ -47,8 +47,8 @@ var ThesisMetadata = (() => {
 
   function englishDegree(s) {
     if (/(?:^|\bdegree of )doctor of philosophy\b|^ph\.?\s?d\.?(?:\s+(?:thesis|dissertation))?$/i.test(s)) return "PhD thesis";
-    if (/\b(?:doctoral (?:thesis|dissertation|degree)|doctorate degree)\b/i.test(s)) return "Doctoral thesis";
-    if (/^(?:degree of )?master of (?:science|arts|engineering|philosophy)\b|\bmaster[’']?s (?:thesis|degree)\b|^(?:a )?master thesis(?:$| (?:submitted|presented)\b)/i.test(s)) return "Master’s thesis";
+    if (/\b(?:doctoral (?:thesis|dissertation|degree)|doctorate degree|dissertation for (?:a )?doctor[’']?s degree)\b/i.test(s)) return "Doctoral thesis";
+    if (/^(?:degree of )?master of (?:science|arts|engineering|philosophy)\b|\bmaster[’']?s (?:thesis|degree)\b|^(?:a )?master thesis(?:$| (?:submitted|presented)\b)|\bthesis for (?:a )?master[’']?s degree\b/i.test(s)) return "Master’s thesis";
     return "";
   }
 
@@ -108,7 +108,7 @@ var ThesisMetadata = (() => {
   ).split("|"));
 
   function parseEnglish(r, lines, pageNumber) {
-    const by = lines.findIndex(s => /^(?:submitted |presented |written )?by(?:\s*:|\s*$|\s+[\p{Lu}])/iu.test(s));
+    const by = lines.findIndex(s => /^(?:(?:submitted |presented |written )?by|author)(?:\s*:|\s*$|\s+[\p{Lu}])/iu.test(s));
     const submission = lines.findIndex(s => /^(?:(?:a|this) )?(?:doctoral |master(?:[’']?s)? )?(?:thesis|dissertation)\s+(?:submitted|presented)\b/i.test(s));
     const degreeLine = lines.find(s => englishDegree(s));
     if ((!degreeLine && submission < 0) || by < 0) return;
@@ -118,12 +118,12 @@ var ThesisMetadata = (() => {
     // A printed folio can be the first text object on a title page.
     const romanFolios = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii"];
     if (pageNumber && prefix.length > 1 && (prefix[0] === romanFolios[pageNumber - 1] || prefix[0] === String(pageNumber))) prefix.shift();
-    while (prefix.length > 1 && (englishSchool(prefix[0]) || /^(?:(?:faculty|department|school) of\b|(?:doctoral |master[’']?s )?(?:thesis|dissertation)$)/i.test(prefix[0]))) prefix.shift();
+    while (prefix.length > 1 && (englishSchool(prefix[0]) || /^(?:(?:faculty|department|school) of\b|(?:doctoral |master[’']?s )?(?:thesis|dissertation)$|(?:a |this )?(?:thesis|dissertation) for (?:a )?(?:doctor|master)[’']?s degree$)/i.test(prefix[0]))) prefix.shift();
     const title = prefix.join(" ");
     if (!prefix.length || prefix.length > 10 || !validTitle(title)) return;
     r.titleLines = prefix;
     put(r, "title", title, title);
-    const names = (lines[by].replace(/^(?:(?:submitted|presented|written) )?by\b\s*:?\s*/i, "") || lines[by + 1] || "").split(/\s+(?:and|&)\s+/i);
+    const names = (lines[by].replace(/^(?:(?:submitted|presented|written) )?(?:by|author)\b\s*:?\s*/i, "") || lines[by + 1] || "").split(/\s+(?:and|&)\s+/i);
     if (names.every(westernName)) put(r, "authors", names, "by " + names.join(" and "));
     if (degreeLine) put(r, "thesisType", englishDegree(degreeLine), degreeLine);
     else put(r, "thesisType", /dissertation/i.test(lines[submission]) ? "Dissertation" : "Thesis", lines[submission]);
@@ -148,7 +148,7 @@ var ThesisMetadata = (() => {
       }
     }
 
-    const defended = lines.findIndex(s => /\b(?:to be defended|defended (?:in|on)|date of (?:defen[cs]e|submission))\b/i.test(s));
+    const defended = lines.findIndex(s => /\b(?:to be defended|defended (?:in|on)|(?:completion|defen[cs]e|submission) date|date of (?:completion|defen[cs]e|submission))\b/i.test(s));
     if (defended !== -1) {
       // Isolate neighboring date lines to avoid reusing an earlier degree or download date.
       const context = lines.slice(defended, defended + 6).join(" ");
@@ -219,8 +219,55 @@ var ThesisMetadata = (() => {
 
   const cnTitleLabel = /^(?:(?:学位)?论文(?:题目|题名|标题)|中文(?:题目|题名|标题)|题目)(?:\s*\(中文\)|\s*\(汉语\))?\s*[:：]?\s*/u;
   const cnAuthorLabel = /^(?:论文作者(?:姓名)?|作者(?:姓名)?|研究生(?:姓名)?|申请人(?:姓名)?|学位申请人(?:姓名)?)\s*[:：]?\s*/u;
-  const cnDateLabel = /^(?:答辩日期|论文答辩(?:时间|日期)|论文提交(?:日期|时间)|学位授予日期|提交日期)\s*[:：]?\s*/u;
-  const cnHeading = /^(?:学校代码|分类号|作者|研究生|中[英文]摘要|英文摘要|学号|学科|研究方向|指导|导师|摘要|英文题|外文题|论文题|专业|申请|学院|姓名|院系|目录|提交|答辩)/u;
+  const cnDateLabel = /^(?:(?:论文)?(?:答辩|提交|完成)(?:日期|时间)|学位授予(?:日期|时间)|成文日期)\s*[:：]?\s*/u;
+  const cnHeading = /^(?:学校代码|分类号|密级|秘密|控阅|编号|UDC|作者|研究生|中[英文]摘要|英文摘要|学号|学科|研究方向|指导|导师|摘要|英文题|外文题|论文题|专业|申请|学院|姓名|院系|目录|提交|答辩|完成(?:时间|日期))/u;
+
+  const cnDigits = { "〇": "0", "零": "0", "○": "0", "◯": "0", O: "0", "Ｏ": "0", o: "0", "0": "0",
+    "一": "1", "1": "1", "二": "2", "2": "2", "三": "3", "3": "3", "四": "4", "4": "4",
+    "五": "5", "5": "5", "六": "6", "6": "6", "七": "7", "7": "7", "八": "8", "8": "8", "九": "9", "9": "9" };
+  const cnOnes = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
+
+  function parseYearToken(s) {
+    if (/^(?:18|19|20)\d{2}$/.test(s)) return s;
+    if (!/^[一二][0-9〇零○◯OＯo一二三四五六七八九]{3}$/u.test(s)) return "";
+    const year = [...s].map(ch => cnDigits[ch]).join("");
+    return /^(?:18|19|20)\d{2}$/.test(year) ? year : "";
+  }
+
+  function parseChineseNumber(s) {
+    if (!s) return NaN;
+    if (/^\d{1,2}$/.test(s)) return Number(s);
+    const cleaned = s.replace(/^[〇零○◯](?=[\p{Script=Han}])/u, "");
+    if (Object.hasOwn(cnOnes, cleaned)) return cnOnes[cleaned];
+    if (cleaned === "十") return 10;
+    if (/^十[一二三四五六七八九]$/u.test(cleaned)) return 10 + cnOnes[cleaned[1]];
+    if (/^(?:二十|廿)$/u.test(cleaned)) return 20;
+    if (/^(?:二十|廿)[一二三四五六七八九]$/u.test(cleaned)) return 20 + cnOnes[cleaned.at(-1)];
+    if (/^(?:三十|卅)$/u.test(cleaned)) return 30;
+    if (/^(?:三十|卅)一$/u.test(cleaned)) return 31;
+    if (/^[一二三][〇零○◯一二三四五六七八九]$/u.test(cleaned)) {
+      return Number(cnDigits[cleaned[0]] + cnDigits[cleaned[1]]);
+    }
+    return NaN;
+  }
+
+  function chineseDate(value, labeled = false) {
+    const m = value.match(/^([^\s年月日]+)\s*年(?:\s*([^\s年月日]+)\s*月(?:\s*([^\s年月日]+)\s*日)?)?$/u);
+    if (m) {
+      const year = parseYearToken(m[1]);
+      if (!year) return "";
+      const month = m[2] ? parseChineseNumber(m[2]) : undefined;
+      if (m[2] && !Number.isInteger(month)) return "";
+      const day = m[3] ? parseChineseNumber(m[3]) : undefined;
+      if (m[3] && !Number.isInteger(day)) return "";
+      return formatDate(year, month, day);
+    }
+    if (labeled) {
+      const sep = value.match(/^((?:18|19|20)\d{2})\s*([-./])\s*(\d{1,2})(?:\s*\2\s*(\d{1,2}))?$/);
+      if (sep) return formatDate(sep[1], sep[3], sep[4]);
+    }
+    return "";
+  }
 
   function parseChinese(r, lines) {
     const titleIndex = lines.findIndex(s => cnTitleLabel.test(s) && !/\((?:外文|英文|英语)\)/u.test(s));
@@ -264,12 +311,22 @@ var ThesisMetadata = (() => {
       const match = line.match(standaloneSchool);
       if (match) put(r, "university", match[1], line);
     }
-    const dateIndex = lines.findIndex(s => cnDateLabel.test(s));
-    for (const index of [dateIndex, ...lines.map((s, i) => /^\d{4}\s*年/.test(s) ? i : -1)]) {
-      if (index < 0) continue;
-      const value = lines[index].replace(cnDateLabel, "") || lines[index + 1] || "";
-      const m = value.match(/^((?:18|19|20)\d{2})\s*年(?:\s*(\d{1,2})\s*月)?(?:\s*(\d{1,2})\s*日)?$/);
-      if (m) put(r, "date", formatDate(m[1], m[2], m[3]), index === dateIndex ? lines[index] + (lines[index].endsWith(value) ? "" : " " + value) : value);
+    const labeledIndices = lines.map((s, i) => cnDateLabel.test(s) ? i : -1).filter(i => i >= 0);
+    const unlabeledIndices = lines.map((s, i) => !cnDateLabel.test(s) && chineseDate(s, false) ? i : -1).filter(i => i >= 0);
+    for (const [isLabeled, indices] of [[true, labeledIndices], [false, unlabeledIndices]]) {
+      for (const index of indices) {
+        let value = lines[index];
+        if (isLabeled) {
+          const inline = lines[index].replace(cnDateLabel, "");
+          const next = lines[index + 1] || "";
+          value = inline || (!cnHeading.test(next) && !cnDateLabel.test(next) ? next : "");
+        }
+        const formatted = chineseDate(value, isLabeled);
+        if (formatted) {
+          const quote = isLabeled ? lines[index] + (lines[index].endsWith(value) ? "" : " " + value) : value;
+          put(r, "date", formatted, quote);
+        }
+      }
     }
     put(r, "language", "zh-CN", lines[titleIndex >= 0 ? titleIndex : authorIndex]);
   }
