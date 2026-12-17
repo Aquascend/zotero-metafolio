@@ -512,3 +512,60 @@ test("startup registers MenuManager on Zotero 8-11 and falls back to #zotero-ite
     await runLifecycle({ hasMenuManager: true });
     await runLifecycle({ hasMenuManager: false });
 });
+
+test("two-column English USPTO patent uses word coordinates and splits Western inventors", async () => {
+    function makeLine(parts) {
+        const words = [];
+        for (const [xMin, xMax, text, spaceAfter = 1] of parts) {
+            const w = Array(14).fill(0);
+            w[0] = xMin; w[2] = xMax; w[5] = spaceAfter; w[13] = text;
+            words.push(w);
+        }
+        return [words];
+    }
+    const rawLines = [
+        makeLine([[382, 452, "US007 113217B2", 0]]),
+        makeLine([[79, 258, "(12) United States Patent", 0]]),
+        makeLine([[97, 159, "Nilson et al.", 1], [429, 527, "US 7,113,217 B2", 0]]),
+        makeLine([[460, 526, "Sep. 26, 2006", 0]]),
+        makeLine([[324, 402, "(10) Patent No.:", 0]]),
+        makeLine([[324, 422, "(45) Date of Patent:", 0]]),
+        makeLine([[79, 261, "(54) MULTI-VIEW IMAGING APPARATUS", 1], [331, 462, "6,217,847 B1 4/2001 Contag et al.", 0]]),
+        makeLine([[79, 290, "(75) Inventors: David Nilson, Walnut Creek, CA (US);", 1], [332, 469, "6,321,111 B1 11/2001 Perelman et al.", 0]]),
+        makeLine([[144, 288, "Michael D. Cable, Danville, CA (US);", 1], [367, 479, "R 29: Sight tos et al", 0]]),
+        makeLine([[144, 282, "Bradley W. Rice, Danville, CA (US)", 1], [331, 527, "6,642,953 B1 * 11/2003 Nieto Velasco et al.", 0]]),
+        makeLine([[79, 284, "(73) Assignee: Xenogen Corporation, Alameda, CA", 1], [331, 528, "6,775,567 B1 * 8/2004 Cable et al.", 0]]),
+        makeLine([[144, 162, "(US)", 1], [331, 528, "6,919,919 B1 * 7/2005 Nelson et al.", 0]]),
+        makeLine([[212, 221, "- 0", 1], [331, 527, "6,963,375 B1 * 11/2005 Lundberg", 0]]),
+        makeLine([[79, 185, "(21) Appl. No.: 09/905,668", 1], [372, 468, "OTHER PUBLICATIONS", 0]]),
+        makeLine([[79, 193, "(22) Filed: Jul. 13, 2001", 1], [312, 528, "Benaron, David A., A System for Imaging", 0]]),
+    ];
+    const { ctx, review, saved, attachment } = setup();
+    ctx.Zotero.PDFWorker.getRecognizerData = async () => ({
+        metadata: {},
+        pages: [[614.4, 792, [[[[0, 0, 0, 0, rawLines]]]]]]
+    });
+    await review(state => {
+        assert.equal(state.result.itemType, "patent");
+        assert.equal(state.editable, true);
+        assert.equal(JSON.stringify(state.result.warnings), JSON.stringify([]));
+        accept(state);
+    });
+    assert.equal(saved.length, 1);
+    const [item] = saved;
+    assert.equal(item.itemType, "patent");
+    assert.equal(item.fields.title, "MULTI-VIEW IMAGING APPARATUS");
+    assert.equal(item.fields.patentNumber, "US7113217B2");
+    assert.equal(item.fields.issueDate, "2006-09-26");
+    assert.equal(item.fields.applicationNumber, "09/905,668");
+    assert.equal(item.fields.filingDate, "2001-07-13");
+    assert.equal(item.fields.assignee, "Xenogen Corporation");
+    assert.equal(item.fields.country, "US");
+    assert.equal(item.fields.language, "en");
+    assert.equal(JSON.stringify(item.creators), JSON.stringify([
+        { creatorType: "inventor", firstName: "David", lastName: "Nilson" },
+        { creatorType: "inventor", firstName: "Michael D.", lastName: "Cable" },
+        { creatorType: "inventor", firstName: "Bradley W.", lastName: "Rice" }
+    ]));
+    assert.equal(attachment.parentID, item.id);
+});

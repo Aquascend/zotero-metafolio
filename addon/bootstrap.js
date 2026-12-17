@@ -96,7 +96,10 @@ function recognize(pages, options = {}) {
     // Index fragments don't guarantee physical page boundaries.
     const offset = options.source === "pdf" && pages.length > 1 && !pages[0].trim() ? 1 : 0;
     const front = offset ? pages.slice(offset) : pages;
-    const patent = PatentMetadata.parsePages(front, options, offset + 1);
+    const columnFront = Array.isArray(options.columnPages)
+        ? (offset ? options.columnPages.slice(offset) : options.columnPages)
+        : null;
+    const patent = PatentMetadata.parsePages(front, { ...options, columnPages: columnFront }, offset + 1);
     if (patent) return { ...patent, itemType: "patent" };
     const thesis = ThesisMetadata.parsePages(pages, options);
     if (thesis.fields.title) return { ...thesis, itemType: "thesis" };
@@ -110,7 +113,7 @@ function recognize(pages, options = {}) {
         return { ...result, itemType: "journalArticle" };
     }
     return { itemType: null, fields: {}, evidence: {},
-        warnings: ["未能从这些页面确认期刊文章、学位论文或中国专利。可展开原文检查文字是否完整。"] };
+        warnings: ["未能从这些页面确认期刊文章、学位论文或中英文专利。可展开原文检查文字是否完整。"] };
 }
 
 function pagesFromRecognizer(data) {
@@ -124,6 +127,69 @@ function pagesFromRecognizer(data) {
     });
 }
 
+function columnPagesFromRecognizer(data) {
+    let hasCoords = false;
+    const pages = (data?.pages || []).map(page => {
+        const width = Number(page?.[0]) || 0;
+        const rawLines = page?.[2]?.[0]?.[0]?.[0]?.[4] || [];
+        const pageHasCoords = width > 0 && rawLines.some(line =>
+            (line?.[0] || []).some(word => Number(word?.[2]) > Number(word?.[0]) && Number(word?.[2]) > 0)
+        );
+        if (!pageHasCoords) return "";
+        hasCoords = true;
+        const mid = width * 0.5;
+        const gutterMargin = width * 0.045;
+        const minGap = Math.max(10, width * 0.018);
+        const joinWords = words => words.map(word => word[13] + (word[5] ? " " : "")).join("").trim();
+        const out = [];
+        let left = [];
+        let right = [];
+        const flush = () => {
+            if (left.length) out.push(...left);
+            if (left.length && right.length) out.push("");
+            if (right.length) out.push(...right);
+            left = [];
+            right = [];
+        };
+        for (const entry of rawLines) {
+            const words = (entry?.[0] || []).filter(word => typeof word?.[13] === "string" && word[13].length);
+            if (!words.length) continue;
+            if (words.every(word => (word[0] + word[2]) / 2 < mid)) {
+                left.push(joinWords(words));
+                continue;
+            }
+            if (words.every(word => (word[0] + word[2]) / 2 >= mid)) {
+                right.push(joinWords(words));
+                continue;
+            }
+            let bestIdx = -1;
+            let bestGap = -1;
+            for (let i = 1; i < words.length; i++) {
+                const prev = words[i - 1];
+                const next = words[i];
+                if (prev[2] <= mid + gutterMargin && next[0] >= mid - gutterMargin) {
+                    const gap = next[0] - prev[2];
+                    if (gap > bestGap) {
+                        bestGap = gap;
+                        bestIdx = i;
+                    }
+                }
+            }
+            if (bestIdx > 0 && bestGap >= minGap) {
+                left.push(joinWords(words.slice(0, bestIdx)));
+                right.push(joinWords(words.slice(bestIdx)));
+            }
+            else {
+                flush();
+                out.push(joinWords(words));
+            }
+        }
+        flush();
+        return out.join("\n").trim();
+    });
+    return hasCoords ? pages : null;
+}
+
 async function readFrontMatter(item) {
     let filePresent = false;
     try {
@@ -133,7 +199,8 @@ async function readFrontMatter(item) {
             const raw = await Zotero.PDFWorker.getRecognizerData(item.id, true);
             const pages = pagesFromRecognizer(raw);
             if (pages.some(page => page.trim())) {
-                return { pages, metadata: raw.metadata, source: "pdf", notice: `来源为原 PDF 的前 ${pages.length} 页及其文档属性。` };
+                const columnPages = columnPagesFromRecognizer(raw);
+                return { pages, columnPages, metadata: raw.metadata, source: "pdf", notice: `来源为原 PDF 的前 ${pages.length} 页及其文档属性。` };
             }
         }
     }
@@ -167,7 +234,15 @@ function asCreators(type, fields) {
         if (initials) {
             return { creatorType, firstName: initials[1].trim(), lastName: initials[2] };
         }
-        return Zotero.Utilities.cleanAuthor(name, creatorType, name.includes(","));
+        if (Zotero.Utilities?.cleanAuthor) {
+            return Zotero.Utilities.cleanAuthor(name, creatorType, name.includes(","));
+        }
+        const comma = name.indexOf(",");
+        if (comma >= 0) {
+            return { creatorType, firstName: name.slice(comma + 1).trim(), lastName: name.slice(0, comma).trim() };
+        }
+        const split = name.match(/^(.+?)\s+([^\s]+)$/u);
+        return split ? { creatorType, firstName: split[1].trim(), lastName: split[2].trim() } : { creatorType, name };
     });
 }
 
@@ -267,7 +342,7 @@ async function reviewAttachments(win, items) {
             try {
                 const input = await readFrontMatter(item);
                 if (!active || win.closed) break;
-                const result = recognize(input.pages, { filename, source: input.source, metadata: input.metadata });
+                const result = recognize(input.pages, { filename, source: input.source, metadata: input.metadata, columnPages: input.columnPages });
                 const parent = await getParentTarget(item);
                 const existing = snapshotParent(parent);
                 const mode = canCreate(item) ? "create"

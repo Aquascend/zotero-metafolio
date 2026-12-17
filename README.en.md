@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-When Zotero can’t find a match for a PDF, MetaFolio can read its opening pages and help you create a library item. It works with journal articles, theses and dissertations, and Chinese patents. You can check each field against the text it came from and make corrections before saving. Everything runs on your computer.
+When Zotero can’t find a match for a PDF, MetaFolio can read its opening pages and help you create a library item. It works with journal articles, theses and dissertations, and Chinese and English patents. You can check each field against the text it came from and make corrections before saving. Everything runs on your computer.
 
 ## Install
 
