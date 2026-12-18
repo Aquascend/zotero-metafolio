@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-When Zotero can’t find a match for a PDF, MetaFolio can read its opening pages and help you create a library item. It works with journal articles, theses and dissertations, and Chinese and English patents. You can check each field against the text it came from and make corrections before saving. Everything runs on your computer.
+When Zotero can’t find a match for a PDF, MetaFolio can read its opening pages and help you create or update a library item. It works offline with journal articles (Wiley, Elsevier, IOP, Springer, APS, MDPI, Frontiers, Optica, Nature/BMC, Oxford, IEEE, and more), arXiv / bioRxiv / medRxiv preprints, theses and dissertations, and Chinese and English patents. Even when no publisher template matches, it prefills available DOI, year, and PDF title metadata with a low-confidence notice. You can check each field against the extracted text and make corrections before saving. Everything runs locally on your computer.
 
 ## Install
 
@@ -12,6 +12,6 @@ If you have version 1.2.0 or earlier, install the new XPI once using the steps a
 
 ## Use
 
-Right-click a PDF (or an item with a PDF attachment) in your library. The add-on’s interface is currently in Chinese. Choose **用书目拾页识别 PDF 题录…** to read the PDF, then expand **查看字段依据** to see the text behind each field.
+Right-click a PDF (or an item with a PDF attachment) in your library and choose **Extract PDF Metadata with MetaFolio…** (the UI automatically follows Zotero’s Chinese or English locale). Expand **View Field Evidence** to see the text behind each field, or widen the window for a side-by-side layout with the extracted text.
 
-Review or manually fill in any missing fields (such as an unrecognized date) and click **创建条目** or **更新条目**. You can switch the item type in the dialog and update an existing incomplete parent item in place while keeping its collections and annotations. Read-only libraries open in read-only preview mode. Results depend on the page layout and text quality. Image-only scans need OCR first.
+Review or fill in any missing fields and click **Create Item** or **Update Item** (or press `Ctrl+Enter` / `Cmd+Enter`). You can switch among 6 item types (Journal Article, Conference Paper, Preprint, Thesis, Patent, Report), navigate back and forth across batch items, and restore individual original values when updating an existing parent item in place. Read-only libraries open in read-only preview mode. Image-only scans need OCR first.

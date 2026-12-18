@@ -28,6 +28,7 @@ test("a grant's main notice and date survive separate footer placement", () => {
     applicationNumber: "202410000001.1", filingDate: "2024-01-10",
     patentNumber: "CN100000001B", issueDate: "2025-01-02",
     assignee: "示例研究院", inventors: ["张明", "王林"],
+    abstractNote: "本发明涉及纸张测量。",
   });
   for (const key of Object.keys(fields)) assert.match(evidence[key], /第 1 页/);
   assert.match(evidence.issueDate, /\(45\).*2025\.01\.02/);
@@ -165,6 +166,7 @@ test("USPTO granted patent extracts cleanly from both column-separated PDF and f
     issueDate: "2006-09-26",
     assignee: "Xenogen Corporation",
     inventors: ["David Nilson", "Michael D. Cable", "Bradley W. Rice"],
+    abstractNote: "Systems and methods are provided for taking images of a sample.",
   };
   const fromColumns = parsePages([usGrantFlattenedCache], { source: "pdf", columnPages: [usGrantColumns] });
   assert.deepEqual(fromColumns.fields, expected);
@@ -173,7 +175,7 @@ test("USPTO granted patent extracts cleanly from both column-separated PDF and f
   assert.match(fromColumns.evidence.issueDate, /第 1 页.*\(45\).*Sep\. 26, 2006/);
 
   const fromCache = parsePages([usGrantFlattenedCache], { source: "cache" });
-  assert.deepEqual(fromCache.fields, expected);
+  assert.deepEqual(fromCache.fields, { ...expected, abstractNote: "Systems and methods are provided for taking images." });
   assert.deepEqual(fromCache.warnings, []);
   assert.match(fromCache.evidence.title, /索引首段/);
 });

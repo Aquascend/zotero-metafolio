@@ -569,3 +569,214 @@ test("two-column English USPTO patent uses word coordinates and splits Western i
     ]));
     assert.equal(attachment.parentID, item.id);
 });
+
+test("resolvePDFTargets prefers main article PDF over supplementary PDF on multi-attachment parents", () => {
+    const { ctx } = setup();
+    const supp = { id: 10, deleted: false, attachmentFilename: "paper_Supplementary_Material.pdf", isPDFAttachment: () => true, getField: () => "Supplementary Material" };
+    const main = { id: 11, deleted: false, attachmentFilename: "main_article.pdf", isPDFAttachment: () => true, getField: () => "main_article.pdf" };
+    const parent = { id: 20, deleted: false, isPDFAttachment: () => false, isRegularItem: () => true, getAttachments: () => [10, 11] };
+    ctx.Zotero.Items.get = id => ({ 10: supp, 11: main, 20: parent }[id] || null);
+    const targets = ctx.resolvePDFTargets([parent]);
+    assert.equal(targets.length, 1);
+    assert.equal(targets[0].id, 11);
+});
+
+test("batch review supports navigating back to the previous attachment", async () => {
+    const { ctx } = setup();
+    const att1 = {
+        id: 1, libraryID: 3, parentID: null, attachmentFilename: "first.pdf",
+        isPDFAttachment: () => true, isTopLevelItem: () => true, isEditable: () => true,
+        getCollections: () => [], getFilePathAsync: async () => "first.pdf", getField: () => "first.pdf", async save() {}
+    };
+    const att2 = {
+        id: 2, libraryID: 3, parentID: null, attachmentFilename: "second.pdf",
+        isPDFAttachment: () => true, isTopLevelItem: () => true, isEditable: () => true,
+        getCollections: () => [], getFilePathAsync: async () => "second.pdf", getField: () => "second.pdf", async save() {}
+    };
+    const visited = [];
+    const actions = ["skip", "prev", "skip", "skip"];
+    const win = {
+        closed: false,
+        openDialog(_u, _n, _f, state) {
+            visited.push(state.filename);
+            state.action = actions.shift() || "stop";
+        },
+        ZoteroPane: { async selectItem() {} }
+    };
+    await ctx.reviewAttachments(win, [att1, att2]);
+    assert.deepEqual(visited, ["first.pdf", "second.pdf", "first.pdf", "second.pdf"]);
+});
+
+test("review.js merges patent extra lines, splits pasted Western authors, restores original values, and submits on Ctrl+Enter", () => {
+    class MockClassList {
+        constructor() { this.set = new Set(); }
+        toggle(name, force) {
+            if (force === undefined) this.set.has(name) ? this.set.delete(name) : this.set.add(name);
+            else if (force) this.set.add(name);
+            else this.set.delete(name);
+        }
+        contains(name) { return this.set.has(name); }
+    }
+    class MockElement {
+        constructor(tag) {
+            this.tagName = tag;
+            this.children = [];
+            this.listeners = new Map();
+            this.classList = new MockClassList();
+            this.attributes = {};
+            this._value = "";
+            this.hidden = false;
+            this.disabled = false;
+            this.readOnly = false;
+            this.required = false;
+            this.textContent = "";
+        }
+        set id(v) { this._id = v; byIdMap.set(v, this); }
+        get id() { return this._id; }
+        get value() { return this._value; }
+        set value(v) { this._value = String(v); }
+        get childElementCount() { return this.children.length; }
+        append(...nodes) { this.children.push(...nodes); }
+        replaceChildren(...nodes) { this.children = [...nodes]; }
+        setAttribute(k, v) { this.attributes[k] = v; }
+        addEventListener(type, fn) {
+            if (!this.listeners.has(type)) this.listeners.set(type, []);
+            this.listeners.get(type).push(fn);
+        }
+        dispatch(type, event = { preventDefault() {} }) {
+            for (const fn of this.listeners.get(type) || []) fn(event);
+        }
+        focus() {}
+    }
+    const byIdMap = new Map();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    for (const id of ["filename", "source", "save", "stop", "position", "prev", "skip", "warnings", "fields", "evidence", "evidence-section", "pages"]) {
+        const el = new MockElement(id === "fields" ? "form" : "div");
+        el.id = id;
+    }
+    let closed = false;
+    const reviewArg = {
+        filename: "patent.pdf",
+        input: { source: "pdf", notice: "来源为原 PDF。", pages: ["(54) Test"] },
+        result: {
+            itemType: "patent",
+            fields: { title: "New Patent Title", extra: "Publication Date: 2025-01-01\nApplicant: New Corp" },
+            evidence: { title: "第 1 页 · New Patent Title" },
+            warnings: []
+        },
+        editable: true,
+        mode: "update",
+        existing: {
+            id: 99,
+            itemType: "patent",
+            fields: {
+                title: "Old Patent Title",
+                extra: "Citation Key: mykey2025\nApplicant: Old Corp"
+            },
+            creators: []
+        },
+        itemTypes: {
+            patent: { title: "专利名称", inventors: "发明人", patentNumber: "专利文献号", filingDate: "申请日", extra: "其他著录事项" }
+        },
+        itemType: "patent",
+        creators: [],
+        position: 2,
+        total: 3,
+        action: "stop"
+    };
+    const sandbox = vm.createContext({
+        window: {
+            arguments: [reviewArg],
+            addEventListener: (t, fn) => winListeners.set(t, fn),
+            close: () => { closed = true; }
+        },
+        document: {
+            getElementById: id => byIdMap.get(id) || null,
+            createElement: tag => new MockElement(tag),
+            addEventListener: (t, fn) => docListeners.set(t, fn)
+        }
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../addon/review.js"), "utf8"), sandbox);
+    winListeners.get("DOMContentLoaded")();
+
+    // Extra preserves Citation Key while updating Applicant and adding Publication Date
+    assert.equal(byIdMap.get("extra").value, "Citation Key: mykey2025\nPublication Date: 2025-01-01\nApplicant: New Corp");
+    assert.equal(byIdMap.get("title").classList.contains("changed"), true);
+    assert.equal(byIdMap.get("prev").hidden, false);
+
+    // Manual Western names without comma split properly, while Chinese & org stay single-field
+    byIdMap.get("inventors").value = "John Smith\nRobin Van den Berg\n张明\nAcme Research Institute";
+    byIdMap.get("inventors").dispatch("input");
+
+    // Ctrl+Enter submits the form
+    docListeners.get("keydown")({ ctrlKey: true, key: "Enter", preventDefault() {} });
+    assert.equal(closed, true);
+    assert.equal(reviewArg.action, "save");
+    assert.equal(JSON.stringify(reviewArg.fields.creators), JSON.stringify([
+        { creatorType: "inventor", firstName: "John", lastName: "Smith" },
+        { creatorType: "inventor", firstName: "Robin", lastName: "Van den Berg" },
+        { creatorType: "inventor", name: "张明" },
+        { creatorType: "inventor", name: "Acme Research Institute" }
+    ]));
+});
+
+test("recognize supports arXiv preprint, watermark cover leaf skip, and generic fallback prefill", () => {
+    const { ctx } = setup();
+
+    // arXiv preprint recognition
+    const arxiv = ctx.recognize([[
+        "arXiv:2405.12345v2 [physics.med-ph] 14 May 2024",
+        "Fast Monte Carlo dose engine for ultra-high dose rate beams",
+        "Mira West and Rowan South",
+        "Abstract: We present a fast Monte Carlo dose engine."
+    ].join("\n")], { source: "pdf" });
+    assert.equal(arxiv.itemType, "preprint");
+    assert.equal(arxiv.fields.repository, "arXiv");
+    assert.equal(arxiv.fields.archiveID, "arXiv:2405.12345v2");
+    assert.equal(arxiv.fields.DOI, "10.48550/arXiv.2405.12345");
+    assert.equal(arxiv.fields.date, "2024");
+    assert.equal(arxiv.fields.title, "Fast Monte Carlo dose engine for ultra-high dose rate beams");
+
+    // Watermark cover leaf skipped when followed by a recognized document
+    const watermark = "See discussions, stats, and author profiles for this publication on ResearchGate\nDownloaded from Example Repository";
+    const coverSkipped = ctx.recognize([watermark, [
+        "arXiv:2501.00421v1 [cs.CV] 3 Jan 2025",
+        "Structured light depth sensing under ambient glare",
+        "Mira West"
+    ].join("\n")], { source: "pdf" });
+    assert.equal(coverSkipped.itemType, "preprint");
+    assert.equal(coverSkipped.fields.archiveID, "arXiv:2501.00421v1");
+
+    // Generic fallback prefill when no template matches (keeps itemType: null)
+    const fallback = ctx.recognize([[
+        "Unknown Society Quarterly",
+        "A Novel Calibration Method for Dosimeters",
+        "Copyright 2024 Unknown Society",
+        "DOI: 10.9999/example.2024.001",
+        "This paper investigates a novel calibration method for radiation dosimeters in clinical practice."
+    ].join("\n")], { source: "pdf", metadata: { Title: "A Novel Calibration Method for Dosimeters" } });
+    assert.equal(fallback.itemType, null);
+    assert.equal(fallback.fields.DOI, "10.9999/example.2024.001");
+    assert.equal(fallback.fields.title, "A Novel Calibration Method for Dosimeters");
+    assert.equal(fallback.fields.date, "2024");
+    assert.equal(fallback.fields.language, "en");
+    assert.ok(fallback.warnings.some(w => w.includes("兜底预填")));
+
+    // Patent (57) abstract extraction
+    const cnPatent = ctx.recognize([[
+        "(19)中华人民共和国国家知识产权局",
+        "(12)发明专利",
+        "(10)授权公告号 CN112345678B",
+        "(45)授权公告日 2024.03.15",
+        "(21)申请号 202210123456.7",
+        "(22)申请日 2022.02.10",
+        "(54)发明名称 一种超高剂量率射线剂量监测装置",
+        "(73)专利权人 示例大学",
+        "(72)发明人 张明 李华",
+        "(57)摘要 本发明公开了一种超高剂量率射线剂量监测装置，能够实现微秒级脉冲剂量精确测量。",
+        "权利要求书1页 说明书5页"
+    ].join("\n")], { source: "pdf" });
+    assert.equal(cnPatent.itemType, "patent");
+    assert.equal(cnPatent.fields.abstractNote, "本发明公开了一种超高剂量率射线剂量监测装置,能够实现微秒级脉冲剂量精确测量。");
+});

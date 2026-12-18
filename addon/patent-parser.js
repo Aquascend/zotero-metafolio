@@ -239,6 +239,17 @@ var PatentMetadata = (() => {
         put("inventors", names, people.heading + " · " + people.values.join(" "));
       }
     }
+    if (abstract) {
+      const absLines = [abstract.lines[0].replace(/^摘要\s*:?\s*/, "").trim()];
+      for (const l of abstract.lines.slice(1)) {
+        if (/^(?:权利要求书\s*\d+\s*页|说明书\s*\d+\s*页|CN\d{7,9}[A-Z]\d?$|\d{4}\.\d{2}\.\d{2}$)/.test(l)) break;
+        absLines.push(l);
+      }
+      const absText = absLines.filter(Boolean).join(" ").replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})/gu, "").trim();
+      if (absText.length >= 10 && absText.length <= 2500) {
+        put("abstractNote", absText, abstract.heading);
+      }
+    }
     if (!number) warnings.push("未核实本件公告或公布号，请核对扉页。");
     if (!fields.inventors) warnings.push("未能可靠区分发明人或设计人姓名，请核对扉页。");
     return { fields, evidence, warnings };
@@ -649,6 +660,18 @@ var PatentMetadata = (() => {
 
     const inventors = readEnglishInventors(blocks, hasColumns);
     if (inventors) put("inventors", inventors.names, inventors.quote);
+
+    const abstractBlock = blocks.find(b => b.code === "57");
+    if (abstractBlock) {
+      const absLines = [
+        abstractBlock.lines[0].replace(/^ABSTRACT\s*:?\s*/i, "").trim(),
+        ...abstractBlock.lines.slice(1)
+      ].filter(Boolean);
+      const absText = absLines.join("\n").replace(/([a-z])-\n([a-z])/g, "$1$2").replace(/\n/g, " ").replace(/\s+/g, " ").trim();
+      if (absText.length >= 20 && absText.length <= 2500) {
+        put("abstractNote", absText, abstractBlock.heading.split(":")[0]);
+      }
+    }
 
     if (!number) warnings.push("未核实本件公告或公布号，请核对扉页。");
     if (!fields.inventors) warnings.push("未能可靠区分发明人或设计人姓名，请核对扉页。");

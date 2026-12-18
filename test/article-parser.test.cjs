@@ -145,3 +145,169 @@ test("a recognizable citation in a supplement, thesis, preprint or reference lis
   assert.equal(parsePages(["Journal of Example\nSomeone else's DOI: 10.1234/fake"]), null);
   assert.equal(parsePages(["", cover]), null);
 });
+
+test("Wiley generalized parser supports JACMP, Precision Radiation Oncology, and other Wiley journals", () => {
+  const wileyHost = "wileyonline" + "library.com/journal/";
+  const jacmp = ["Received: 10 January 2024", "DOI: 10.1002/acm2.14529", "TECHNICAL NOTE",
+    "Monte Carlo calculated absorbed-dose", "energy dependence of EBT3 films", "Nathan Clements1 Magdalena Bazalova-Carter1",
+    "1 Department of Physics", "J Appl Clin Med Phys. 2024;25:e14529. " + wileyHost + "acm2"].join("\n");
+  const r1 = parsePages([jacmp]);
+  assert.equal(r1.fields.publicationTitle, "Journal of Applied Clinical Medical Physics");
+  assert.equal(r1.fields.date, "2024");
+  assert.equal(r1.fields.volume, "25");
+  assert.equal(r1.fields.pages, "e14529");
+  assert.equal(r1.fields.DOI, "10.1002/acm2.14529");
+  assert.deepEqual(r1.fields.authors, ["Nathan Clements", "Magdalena Bazalova-Carter"]);
+
+  const pro = ["Received: 5 March 2024", "DOI: 10.1002/pro6.1204", "ORIGINAL ARTICLE",
+    "Characterization of EBT4 film", "Mira West1, Rowan South2",
+    "1 Department of Oncology", "Precis Radiat Oncol. 2024;8(2):100–108. " + wileyHost + "pro6"].join("\n");
+  const r2 = parsePages([pro]);
+  assert.equal(r2.fields.publicationTitle, "Precision Radiation Oncology");
+  assert.equal(r2.fields.issue, "2");
+});
+
+test("MDPI, Frontiers, Optica, Nature/BMC, and IEEE title pages are recognized", () => {
+  const mdpiPage = [
+    "photonics", "Article",
+    "Optimization of Tungsten Anode Target Design",
+    "Mira West 1,* and Rowan South 2",
+    "1 Department of Physics, Example University",
+    "Citation: West, M.; South, R. Optimization of Tungsten Anode Target Design. Photonics 2025, 12, 1062. 10.3390/photonics12111062",
+    "DOI: 10.3390/photonics12111062",
+    "MDPI"
+  ].join("\n");
+  const m = parsePages([mdpiPage]);
+  assert.equal(m.fields.publicationTitle, "Photonics");
+  assert.equal(m.fields.date, "2025");
+  assert.equal(m.fields.volume, "12");
+  assert.equal(m.fields.pages, "1062");
+  assert.equal(m.fields.DOI, "10.3390/photonics12111062");
+  assert.deepEqual(m.fields.authors, ["Mira West", "Rowan South"]);
+
+  const frontiersPage = [
+    "OPEN ACCESS", "REVIEW", "published: 14 August 2020", "doi: 10.3389/fphy.2020.00328",
+    "Dosimetry for FLASH Radiotherapy",
+    "Mira West 1 and Rowan South 2",
+    "1 Department of Physics, Example University",
+    "Frontiers in Physics",
+    "Front. Phys. 8:328."
+  ].join("\n");
+  const f = parsePages([frontiersPage]);
+  assert.equal(f.fields.publicationTitle, "Frontiers in Physics");
+  assert.equal(f.fields.date, "2020");
+  assert.equal(f.fields.volume, "8");
+  assert.equal(f.fields.pages, "328");
+  assert.equal(f.fields.DOI, "10.3389/fphy.2020.00328");
+  assert.deepEqual(f.fields.authors, ["Mira West", "Rowan South"]);
+
+  const opticaPage = [
+    "Vol. 21, No. 6 | 25 March 2013 | OPTICS EXPRESS 7222",
+    "Simultaneous multiple view high resolution", "surface geometry acquisition",
+    "Mira West1,* and Rowan South2",
+    "1 School of Optics, Example University",
+    "DOI: 10.1364/OE.21.007222"
+  ].join("\n");
+  const o = parsePages([opticaPage]);
+  assert.equal(o.fields.publicationTitle, "Optics Express");
+  assert.equal(o.fields.volume, "21");
+  assert.equal(o.fields.issue, "6");
+  assert.equal(o.fields.date, "2013");
+  assert.equal(o.fields.pages, "7222");
+  assert.equal(o.fields.DOI, "10.1364/OE.21.007222");
+
+  const naturePage = [
+    "Scientific Reports | (2024) 14:822", "DOI: 10.1038/s41598-023-50412-w",
+    "OPEN", "ARTICLE",
+    "Dosimetric characterization of a novel UHDR source",
+    "Mira West1, Rowan South2",
+    "1 Department of Physics, Example University"
+  ].join("\n");
+  const n = parsePages([naturePage]);
+  assert.equal(n.fields.publicationTitle, "Scientific Reports");
+  assert.equal(n.fields.date, "2024");
+  assert.equal(n.fields.volume, "14");
+  assert.equal(n.fields.pages, "822");
+  assert.equal(n.fields.DOI, "10.1038/s41598-023-50412-w");
+  assert.deepEqual(n.fields.authors, ["Mira West", "Rowan South"]);
+
+  const bmcPage = [
+    "West et al. Radiation Oncology (2018) 13:32", "DOI: 10.1186/s13014-018-0971-8",
+    "RESEARCH",
+    "A new tissue segmentation method for 3D dose",
+    "Mira West1 and Rowan South2",
+    "1 Department of Oncology"
+  ].join("\n");
+  const b = parsePages([bmcPage]);
+  assert.equal(b.fields.publicationTitle, "Radiation Oncology");
+  assert.equal(b.fields.date, "2018");
+  assert.equal(b.fields.volume, "13");
+  assert.equal(b.fields.pages, "32");
+  assert.equal(b.fields.DOI, "10.1186/s13014-018-0971-8");
+
+  const ieeePage = [
+    "IEEE TRANSACTIONS ON NUCLEAR SCIENCE, VOL. 56, NO. 6, DECEMBER 2009",
+    "PIXE Simulation With Geant4",
+    "Mira West, Member, IEEE, and Rowan South, Fellow, IEEE",
+    "Abstract—We present a simulation study.",
+    "Digital Object Identifier 10.1109/TNS.2009.2033993"
+  ].join("\n");
+  const ie = parsePages([ieeePage]);
+  assert.equal(ie.fields.publicationTitle, "IEEE Transactions on Nuclear Science");
+  assert.equal(ie.fields.volume, "56");
+  assert.equal(ie.fields.issue, "6");
+  assert.equal(ie.fields.date, "2009");
+  assert.equal(ie.fields.DOI, "10.1109/TNS.2009.2033993");
+  assert.deepEqual(ie.fields.authors, ["Mira West", "Rowan South"]);
+});
+
+test("recognizes Oxford University Press, real-world calibrated layouts, and columnPages fallback", () => {
+  const oxfordPage = [
+    "© The Author(s) 2024. Published by Oxford University Press on behalf of The Japanese Radiation Research Society.",
+    "Journal of Radiation Research, Vol. 65, No. 6, 2024, pp. 836–844 10.1093/jrr/rrae079",
+    "Dosimetric evaluation of ultra-high dose rate beams",
+    "Mira West1, * and Rowan South2",
+    "1 Department of Radiation Physics, Example University"
+  ].join("\n");
+  const ox = parsePages([oxfordPage]);
+  assert.equal(ox.fields.publicationTitle, "Journal of Radiation Research");
+  assert.equal(ox.fields.volume, "65");
+  assert.equal(ox.fields.issue, "6");
+  assert.equal(ox.fields.date, "2024");
+  assert.equal(ox.fields.pages, "836–844");
+  assert.equal(ox.fields.DOI, "10.1093/jrr/rrae079");
+
+  // Scientific Reports layout without (YYYY) before volume
+  const srPage = [
+    "Scientific Reports | 7: 15885 | DOI:10.1038/s41598-017-15830-7",
+    "OPEN",
+    "Monte Carlo study of FLASH electron beams",
+    "Mira West1 & Rowan South2",
+    "1 Department of Physics, Example University"
+  ].join("\n");
+  const sr = parsePages([srPage]);
+  assert.equal(sr.fields.publicationTitle, "Scientific Reports");
+  assert.equal(sr.fields.volume, "7");
+  assert.equal(sr.fields.pages, "15885");
+  assert.equal(sr.fields.date, "2017");
+  assert.equal(sr.fields.DOI, "10.1038/s41598-017-15830-7");
+
+  // Optica date-before-volume footer
+  const opticaDateFirst = [
+    "High-speed 3D shape measurement with structured light",
+    "Mira West1,* and Rowan South2",
+    "1 School of Optics, Example University",
+    "#182075 - $15.00 USD Received 19 Dec 2012; (C) 2013 OSA 25 March 2013 / Vol. 21, No. 6 / OPTICS EXPRESS 7222"
+  ].join("\n");
+  const od = parsePages([opticaDateFirst]);
+  assert.equal(od.fields.publicationTitle, "Optics Express");
+  assert.equal(od.fields.volume, "21");
+  assert.equal(od.fields.issue, "6");
+  assert.equal(od.fields.date, "2013");
+  assert.equal(od.fields.pages, "7222");
+
+  // columnPages fallback when raw page fails
+  const fallback = parsePages(["Unstructured two-column interleaved text"], { columnPages: [oxfordPage] });
+  assert.equal(fallback.fields.publicationTitle, "Journal of Radiation Research");
+  assert.equal(fallback.fields.DOI, "10.1093/jrr/rrae079");
+});

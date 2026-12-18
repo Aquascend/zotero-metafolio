@@ -10,18 +10,36 @@ const windowMenus = new Map();
 const itemFields = {
     journalArticle: {
         title: "文章题名", authors: "作者", publicationTitle: "期刊名称", journalAbbreviation: "期刊缩写", date: "日期",
-        volume: "卷", issue: "期", pages: "页码或文章号", DOI: "DOI", language: "语言"
+        volume: "卷", issue: "期", pages: "页码或文章号", DOI: "DOI", language: "语言", abstractNote: "摘要"
+    },
+    conferencePaper: {
+        title: "文章题名", authors: "作者", proceedingsTitle: "会议录名称", conferenceName: "会议名称", date: "日期",
+        pages: "页码", DOI: "DOI", place: "地点", language: "语言", abstractNote: "摘要"
+    },
+    preprint: {
+        title: "文章题名", authors: "作者", repository: "预印本平台", archiveID: "预印本编号", date: "日期",
+        DOI: "DOI", language: "语言", abstractNote: "摘要"
     },
     thesis: {
         title: "论文题名", authors: "作者", university: "授予单位", thesisType: "学位类型",
-        date: "日期", language: "语言", place: "地点", DOI: "DOI", ISBN: "ISBN"
+        date: "日期", language: "语言", place: "地点", DOI: "DOI", ISBN: "ISBN", abstractNote: "摘要"
     },
     patent: {
         title: "专利名称", inventors: "发明人", patentNumber: "专利文献号", applicationNumber: "申请号",
         filingDate: "申请日", issueDate: "授权公告日", assignee: "专利权人", country: "国家／地区",
-        issuingAuthority: "公布机构", language: "语言", extra: "其他著录事项"
+        issuingAuthority: "公布机构", language: "语言", abstractNote: "摘要", extra: "其他著录事项"
+    },
+    report: {
+        title: "报告题名", authors: "作者", institution: "发布机构", reportNumber: "报告编号",
+        date: "日期", place: "地点", language: "语言", abstractNote: "摘要"
     }
 };
+
+function isEnglishLocale() {
+    const loc = (typeof Zotero !== "undefined" && Zotero?.locale) ||
+        (typeof Services !== "undefined" && Services?.locale?.appLocaleAsBCP47) || "";
+    return /^en(?:$|[-_])/i.test(String(loc));
+}
 
 function isPDF(item) {
     return !!(item && !item.deleted && item.isPDFAttachment?.());
@@ -42,7 +60,9 @@ function resolvePDFTargets(items) {
         }
         else if (item.isRegularItem?.()) {
             const ids = item.getAttachments?.() || [];
-            attachment = ids.map(id => Zotero.Items.get?.(id)).find(isPDF) || null;
+            const pdfs = ids.map(id => Zotero.Items.get?.(id)).filter(isPDF);
+            const isSupplement = pdf => /(?:^|[\s._-])(?:supplement(?:al|ary)?|supporting[\s._-]+info(?:rmation)?|appendix|si)(?:$|[\s._-])/i.test(pdf.attachmentFilename || pdf.getField?.("title") || "");
+            attachment = pdfs.find(pdf => !isSupplement(pdf)) || pdfs[0] || null;
         }
         if (attachment && !seen.has(attachment.id)) {
             seen.add(attachment.id);
@@ -91,10 +111,151 @@ function snapshotParent(parent) {
     };
 }
 
+function isCoverLeaf(page) {
+    const text = String(page || "").trim();
+    if (!text) return true;
+    if (text.length > 500) return false;
+    return /(?:downloaded from|provided by|see discussions, stats, and author profiles|researchgate|courtesy of|all rights reserved|this article was downloaded by)/i.test(text) &&
+        !/\babstract\b|^\(\d{2}\)|^\s*(?:摘\s*要|中图分类号)/im.test(text);
+}
+
+function cleanMetadataTitle(rawTitle) {
+    const t = String(rawTitle || "").normalize("NFKC").replace(/\s+/g, " ").trim();
+    if (!t || t.length < 6 || t.length > 250) return "";
+    if (/^(?:untitled|document\d*|microsoft word|powerpoint|slide\s*\d+|doi\s*:|https?:\/\/|\d+)$/i.test(t)) return "";
+    if (/\.(?:pdf|docx?|pptx?|tex|dvi|ps|indd|pages)$/i.test(t)) return "";
+    if (/^Microsoft Word\s*-/i.test(t)) return "";
+    return t;
+}
+
+function parsePreprint(pages, options = {}, firstPageNumber = 1) {
+    const raw = String(pages?.[0] || "");
+    const lines = raw.normalize("NFKC").split(/\r?\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+    if (!lines.length) return null;
+    const where = options.source === "cache" ? `索引片段 ${firstPageNumber}` : `第 ${firstPageNumber} 页`;
+    const fields = {}, evidence = {}, warnings = [];
+    const put = (key, value, quote) => {
+        if (!value || (Array.isArray(value) && !value.length)) return;
+        fields[key] = value;
+        evidence[key] = where + " · " + quote;
+    };
+
+    const arxivLine = lines.slice(0, 25).find(s => /\barXiv\s*:\s*\d{4}\.\d{4,5}(?:v\d+)?\b/i.test(s));
+    if (arxivLine) {
+        const m = arxivLine.match(/\b(arXiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?))(?:\s*\[([^\]]+)\])?(?:\s+(\d{1,2}\s+[A-Za-z]+\s+((?:19|20)\d{2})))?/i);
+        if (m) {
+            put("repository", "arXiv", arxivLine);
+            put("archiveID", "arXiv:" + m[2], arxivLine);
+            const baseId = m[2].replace(/v\d+$/i, "");
+            put("DOI", "10.48550/arXiv." + baseId, arxivLine);
+            if (m[5]) put("date", m[5], arxivLine);
+            else {
+                const yy = Number(m[2].slice(0, 2));
+                const mm = m[2].slice(2, 4);
+                if (Number(mm) >= 1 && Number(mm) <= 12) put("date", (yy >= 90 ? "19" : "20") + m[2].slice(0, 2) + "-" + mm, arxivLine);
+            }
+            const idx = lines.indexOf(arxivLine);
+            const candStart = idx <= 2 ? idx + 1 : 0;
+            const titleLines = [];
+            for (let i = candStart; i < Math.min(candStart + 5, lines.length); i++) {
+                const l = lines[i];
+                if (/^(?:abstract|keywords|preprint|arXiv:)/i.test(l)) break;
+                if (titleLines.length && /,|\band\b|@|university|institute|department/i.test(l)) break;
+                titleLines.push(l);
+                if (titleLines.join(" ").length > 20 && /[.?!]$/.test(l)) break;
+            }
+            const title = titleLines.join(" ").trim();
+            if (title.length >= 6 && title.length <= 260) put("title", title, title);
+            put("language", /\p{Script=Han}{6}/u.test(raw) ? "zh-CN" : "en", title || arxivLine);
+            warnings.push("已识别为 arXiv 预印本，请核对题名、作者与版本号。");
+            return { fields, evidence, warnings, itemType: "preprint" };
+        }
+    }
+
+    const bioLine = lines.slice(0, 25).find(s => /\b(bioRxiv|medRxiv)\s+preprint\b/i.test(s) || /10\.1101\/\d{4}\.\d{2}\.\d{2}\.\d{6,}/i.test(s));
+    if (bioLine && lines.slice(0, 25).some(s => /bioRxiv|medRxiv|not certified by peer review/i.test(s))) {
+        const repoM = lines.slice(0, 25).map(s => s.match(/\b(bioRxiv|medRxiv)\b/i)).find(Boolean);
+        const doiM = lines.slice(0, 30).map(s => s.match(/(10\.1101\/[\d.]+)/)).find(Boolean);
+        if (repoM && doiM) {
+            const repo = /^med/i.test(repoM[1]) ? "medRxiv" : "bioRxiv";
+            put("repository", repo, repoM[0]);
+            put("DOI", doiM[1], doiM[0]);
+            const dateM = doiM[1].match(/10\.1101\/((?:19|20)\d{2})\.(\d{2})\.(\d{2})\./);
+            if (dateM) put("date", `${dateM[1]}-${dateM[2]}-${dateM[3]}`, doiM[0]);
+            const cleanMetaTitle = cleanMetadataTitle(options.metadata?.Title);
+            if (cleanMetaTitle) put("title", cleanMetaTitle, "PDF 文档属性 Title");
+            put("language", "en", repoM[0]);
+            warnings.push(`已识别为 ${repo} 预印本，请核对题名与作者。`);
+            return { fields, evidence, warnings, itemType: "preprint" };
+        }
+    }
+    return null;
+}
+
+function fallbackPrefill(pages, options = {}, firstPageNumber = 1) {
+    const raw = String(pages?.[0] || "");
+    const lines = raw.normalize("NFKC").split(/\r?\n/).map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const where = options.source === "cache" ? `索引片段 ${firstPageNumber}` : `第 ${firstPageNumber} 页`;
+    const fields = {}, evidence = {};
+
+    const preRefLines = [];
+    for (const l of lines) {
+        if (/^(?:references|bibliography|参考文献)$/i.test(l)) break;
+        preRefLines.push(l);
+    }
+    const dois = new Map();
+    for (const l of preRefLines) {
+        for (const m of l.matchAll(/\b(10\.\d{4,9}\/[^\s"'<>\])},;]+)/g)) {
+            const cleaned = m[1].replace(/[.;,]+$/, "");
+            if (cleaned.length >= 9 && !dois.has(cleaned.toLowerCase())) {
+                dois.set(cleaned.toLowerCase(), { doi: cleaned, line: l });
+            }
+        }
+    }
+    if (dois.size === 1) {
+        const [{ doi, line }] = dois.values();
+        fields.DOI = doi;
+        evidence.DOI = where + " · " + line;
+    }
+
+    const metaTitle = cleanMetadataTitle(options.metadata?.Title);
+    if (metaTitle) {
+        fields.title = metaTitle;
+        evidence.title = "PDF 文档属性 · Title: " + metaTitle;
+    }
+
+    const yearLine = preRefLines.slice(0, 40).find(s => /(?:©|copyright|published|received|accepted)\b.{0,30}\b((?:19|20)\d{2})\b/i.test(s));
+    if (yearLine) {
+        const ym = yearLine.match(/(?:©|copyright|published|received|accepted)\b.{0,30}\b((?:19|20)\d{2})\b/i);
+        if (ym) {
+            fields.date = ym[1];
+            evidence.date = where + " · " + yearLine;
+        }
+    }
+
+    if (!Object.keys(fields).length) return null;
+    const hanCount = (raw.match(/\p{Script=Han}/gu) || []).length;
+    const latinCount = (raw.match(/[A-Za-z]{3,}/g) || []).length;
+    if (hanCount >= 8) {
+        fields.language = "zh-CN";
+        evidence.language = where + " · 正文语种推断";
+    }
+    else if (latinCount >= 8) {
+        fields.language = "en";
+        evidence.language = where + " · 正文语种推断";
+    }
+    return {
+        itemType: null,
+        fields,
+        evidence,
+        warnings: ["未命中已知出版商模板，已从首页与文档属性兜底预填部分字段（置信度较低），请对照原文核对并选择文献类型。"]
+    };
+}
+
 function recognize(pages, options = {}) {
-    // An image-only or blank first leaf can precede the printed journal or patent cover.
+    // An image-only, blank, or short download-watermark cover leaf can precede the printed cover.
     // Index fragments don't guarantee physical page boundaries.
-    const offset = options.source === "pdf" && pages.length > 1 && !pages[0].trim() ? 1 : 0;
+    const offset = options.source === "pdf" && pages.length > 1 && isCoverLeaf(pages[0]) ? 1 : 0;
     const front = offset ? pages.slice(offset) : pages;
     const columnFront = Array.isArray(options.columnPages)
         ? (offset ? options.columnPages.slice(offset) : options.columnPages)
@@ -103,7 +264,7 @@ function recognize(pages, options = {}) {
     if (patent) return { ...patent, itemType: "patent" };
     const thesis = ThesisMetadata.parsePages(pages, options);
     if (thesis.fields.title) return { ...thesis, itemType: "thesis" };
-    const article = ArticleMetadata.parsePages(front, options, offset + 1);
+    const article = ArticleMetadata.parsePages(front, { ...options, columnPages: columnFront }, offset + 1);
     const imprint = ArticleImprint.parse(front, options.metadata, offset + 1);
     const result = ArticleImprint.combine(article, imprint);
     if (result) {
@@ -112,8 +273,12 @@ function recognize(pages, options = {}) {
         }
         return { ...result, itemType: "journalArticle" };
     }
+    const preprint = parsePreprint(front, options, offset + 1);
+    if (preprint) return preprint;
+    const fallback = fallbackPrefill(front, options, offset + 1);
+    if (fallback) return fallback;
     return { itemType: null, fields: {}, evidence: {},
-        warnings: ["未能从这些页面确认期刊文章、学位论文或中英文专利。可展开原文检查文字是否完整。"] };
+        warnings: ["未能从这些页面确认期刊文章、预印本、学位论文或中英文专利。可展开原文检查文字是否完整。"] };
 }
 
 function pagesFromRecognizer(data) {
@@ -336,8 +501,9 @@ async function reviewAttachments(win, items) {
     running = true;
     const selected = resolvePDFTargets(items);
     try {
-        for (const [index, item] of selected.entries()) {
+        for (let index = 0; index < selected.length; ) {
             if (!active || win.closed) break;
+            const item = selected[index];
             const filename = item.attachmentFilename || item.getField("title") || item.key;
             try {
                 const input = await readFrontMatter(item);
@@ -352,15 +518,20 @@ async function reviewAttachments(win, items) {
                 const initialType = result.itemType || (Object.hasOwn(itemFields, existing?.itemType) ? existing.itemType : "journalArticle");
                 const recognizedCreators = asCreators(initialType, result.fields);
                 const creators = recognizedCreators.length ? recognizedCreators : mode === "update" ? (existing?.creators || []) : [];
+                const locale = isEnglishLocale() ? "en" : "zh-CN";
                 const review = {
-                    filename, input, result, editable, mode, existing,
+                    filename, input, result, editable, mode, existing, locale,
                     itemTypes: itemFields, itemType: initialType,
                     labels: itemFields[initialType], creators,
                     position: index + 1, total: selected.length, action: "stop"
                 };
                 win.openDialog("chrome://metafolio/content/review.xhtml", "",
-                    "chrome,dialog,centerscreen,modal,resizable,width=810,height=660", review);
+                    "chrome,dialog,centerscreen,modal,resizable,width=860,height=680", review);
                 if (review.action === "stop" || !active || win.closed) break;
+                if (review.action === "prev") {
+                    if (index > 0) index--;
+                    continue;
+                }
                 if (editable && review.action === "save") {
                     const targetType = review.itemType || initialType;
                     const saved = mode === "create"
@@ -368,12 +539,14 @@ async function reviewAttachments(win, items) {
                         : await updateParent(item.id, existing.id, targetType, review.fields);
                     if (selected.length === 1) await win.ZoteroPane.selectItem(saved.id);
                 }
+                index++;
             }
             catch (error) {
                 Zotero.logError(error);
                 if (active && !win.closed) {
                     Services.prompt.alert(win, "书目拾页", filename + "\n\n" + error.message);
                 }
+                index++;
             }
         }
     }
@@ -390,7 +563,7 @@ function attachWindowMenu(win) {
         ? win.document.createXULElement("menuitem")
         : win.document.createElement("menuitem");
     menuitem.id = "metafolio-review-menuitem";
-    menuitem.setAttribute("label", "用书目拾页识别 PDF 题录…");
+    menuitem.setAttribute("label", isEnglishLocale() ? "Extract PDF Metadata with MetaFolio…" : "用书目拾页识别 PDF 题录…");
     const onShowing = event => {
         if (event.target !== popup) return;
         const items = win.ZoteroPane?.getSelectedItems?.() || [];
@@ -435,7 +608,7 @@ async function startup({ id, resourceURI, rootURI }) {
             menus: [{
                 menuType: "menuitem",
                 onShowing(_event, context) {
-                    context.menuElem.setAttribute("label", "用书目拾页识别 PDF 题录…");
+                    context.menuElem.setAttribute("label", isEnglishLocale() ? "Extract PDF Metadata with MetaFolio…" : "用书目拾页识别 PDF 题录…");
                     context.setVisible(resolvePDFTargets(context.items).length > 0);
                     context.setEnabled(!running);
                 },

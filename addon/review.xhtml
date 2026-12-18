@@ -13,19 +13,24 @@
     </header>
     <main>
         <p id="warnings" hidden="hidden"></p>
-        <form id="fields" autocomplete="off"></form>
-        <details id="evidence-section">
-            <summary>查看字段依据</summary>
-            <dl id="evidence"></dl>
-        </details>
-        <details>
-            <summary>查看提取的原文</summary>
-            <div id="pages"></div>
-        </details>
+        <div class="workspace">
+            <form id="fields" autocomplete="off"></form>
+            <div class="side-panels">
+                <details id="evidence-section">
+                    <summary id="evidence-summary">查看字段依据</summary>
+                    <dl id="evidence"></dl>
+                </details>
+                <details id="pages-section">
+                    <summary id="pages-summary">查看提取的原文</summary>
+                    <div id="pages"></div>
+                </details>
+            </div>
+        </div>
     </main>
     <footer>
         <span id="position"></span>
         <button type="button" id="stop">取消</button>
+        <button type="button" id="prev" hidden="hidden">上一份</button>
         <button type="button" id="skip" hidden="hidden">下一份</button>
         <button type="submit" id="save" form="fields">创建条目</button>
     </footer>

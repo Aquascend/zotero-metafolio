@@ -30,6 +30,11 @@ var ArticleImprint = (() => {
       const [, publicationTitle, date, DOI] = match;
       return { publicationTitle, date, DOI };
     }
+    match = subject.match(/^([^,;]+),\s*\(((?:19|20)\d{2})\)\s*(\d{1,4}):([a-z]?\d+(?:[-–]\d+)?)[.,]?\s*(?:doi:\s*|https?:\/\/doi\.org\/)(10\.\d{4,9}\/\S+)$/i);
+    if (match) {
+      const [, publicationTitle, date, volume, pages, DOI] = match;
+      return { publicationTitle, date, volume, pages, DOI };
+    }
     return null;
   }
 
